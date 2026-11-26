@@ -2552,10 +2552,21 @@ function guardarEdicionVenta() {
     if (!inv[sku]) { evError('⚠ No se guardó ningún cambio (tampoco los seriales): el código "'+sku+'" no existe en el inventario. Revise el SKU.'); return; }
     stockBase = inv[sku].stock;
   }
+  // Cambiar a un modelo sin stock: se permite, pero SIN mover el inventario
+  // (el stock de ambos modelos queda como esta). Solo si el usuario lo confirma.
+  var sinMoverInventario = false;
   if (stockBase < cant) {
-    evError('⚠ No se guardó ningún cambio (tampoco los seriales): no hay unidades de ' + (inv[sku] ? inv[sku].nombre : sku) +
-            ' en inventario (disponible: ' + stockBase + '). Para cambiar la venta a ese modelo debe haber stock de él.');
-    return;
+    var nomNuevo = inv[sku] ? inv[sku].nombre : sku;
+    if (sku !== evSkuOriginal &&
+        confirm('No hay unidades de ' + nomNuevo + ' en inventario (disponible: ' + stockBase + ').\n\n' +
+                '¿Cambiar la venta a ese modelo SIN mover el inventario?\n\n' +
+                'Se guardan todos los cambios, incluidos los seriales. El stock de ambos modelos queda como está.')) {
+      sinMoverInventario = true;
+    } else {
+      evError('⚠ No se guardó ningún cambio (tampoco los seriales): no hay unidades de ' + nomNuevo +
+              ' en inventario (disponible: ' + stockBase + ').');
+      return;
+    }
   }
 
   var tipo   = val('ev-tipo');
@@ -2568,7 +2579,9 @@ function guardarEdicionVenta() {
 
   // Ajustes de inventario a aplicar de forma atomica en el servidor
   var ajustesInv = [];
-  if (sku === evSkuOriginal) {
+  if (sinMoverInventario) {
+    // nada: el usuario eligio no mover el inventario
+  } else if (sku === evSkuOriginal) {
     ajustesInv.push({ sku: sku, delta: evCantOriginal - cant });
   } else {
     ajustesInv.push({ sku: evSkuOriginal, delta: evCantOriginal });
