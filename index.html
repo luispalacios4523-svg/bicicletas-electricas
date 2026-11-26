@@ -243,7 +243,7 @@
   <div class="card">
     <h2>📦 Inventario Actual</h2>
     <div class="search-bar">
-      <input type="text" id="inv-search" placeholder="Buscar por SKU, nombre o categoría..." oninput="renderInventario()">
+      <input type="text" id="inv-search" placeholder="Buscar por SKU, nombre, proveedor o categoría..." oninput="renderInventario()">
       <select id="inv-cat-filter" title="Filtrar por categoría" onchange="renderInventario()">
         <option value="">Todas las categorías</option>
       </select>
@@ -252,7 +252,7 @@
     </div>
     <div id="inv-resumen" style="display:none;padding:8px 12px;background:#eaf4ef;border-radius:6px;font-size:13px;margin-bottom:10px"></div>
     <div class="table-wrap"><table>
-      <thead><tr><th>SKU</th><th>Producto</th><th>Categoría</th><th>Stock</th><th>P. Compra</th><th>Total Inv.</th><th>Valor FOB</th><th>Estado</th></tr></thead>
+      <thead><tr><th>SKU</th><th>Producto</th><th>Proveedor</th><th>Categoría</th><th>Stock</th><th>P. Compra</th><th>Total Inv.</th><th>Valor FOB</th><th>Estado</th></tr></thead>
       <tbody id="inv-body"></tbody>
       <tfoot id="inv-foot" style="background:#eaf4ef;font-weight:700;border-top:2px solid var(--primary)"></tfoot>
     </table></div>
@@ -1600,7 +1600,7 @@ function calcInventarioReal() {
   var inv = {};
   // Copiar datos base sin stock
   Object.keys(base).forEach(function(sku) {
-    inv[sku] = { nombre: base[sku].nombre, categoria: base[sku].categoria||'', stock: 0, precioCompra: base[sku].precioCompra||0, precioVenta: base[sku].precioVenta||0 };
+    inv[sku] = { nombre: base[sku].nombre, proveedores: [], categoria: base[sku].categoria||'', stock: 0, precioCompra: base[sku].precioCompra||0, precioVenta: base[sku].precioVenta||0 };
   });
   // Sumar entradas de productos
   DB.get(KEYS.productos).forEach(function(p) {
@@ -1610,6 +1610,9 @@ function calcInventarioReal() {
     inv[p.sku].precioCompra = p.valor||0;
     if (p.pventa) inv[p.sku].precioVenta = p.pventa;
     inv[p.sku].nombre = p.nombre||inv[p.sku].nombre;
+    var pv = (p.proveedor||'').trim();
+    if (!inv[p.sku].proveedores) inv[p.sku].proveedores = [];
+    if (pv && inv[p.sku].proveedores.indexOf(pv) === -1) inv[p.sku].proveedores.push(pv);
   });
   // Restar ventas
   DB.get(KEYS.ventas).forEach(function(v) {
@@ -1690,14 +1693,14 @@ function renderInventario() {
   // Busca en SKU, nombre y categoria, sin distinguir tildes ni mayusculas.
   var keys=Object.keys(inv).filter(function(s){
     if (cat && (_normCat(inv[s].categoria) || CAT_SIN) !== cat) return false;
-    return _coincide(q, [s, inv[s].nombre, inv[s].categoria]);
+    return _coincide(q, [s, inv[s].nombre, (inv[s].proveedores||[]).join(' '), inv[s].categoria]);
   });
 
   // Totales de lo que se esta viendo
   var tStock=0, tValor=0;
   keys.forEach(function(s){ tStock+=inv[s].stock; tValor+=inv[s].stock*inv[s].precioCompra; });
   el('inv-foot').innerHTML = keys.length ?
-    '<tr><td colspan="3" style="text-align:right">TOTAL ('+keys.length+(keys.length===1?' referencia':' referencias')+')</td>'+
+    '<tr><td colspan="4" style="text-align:right">TOTAL ('+keys.length+(keys.length===1?' referencia':' referencias')+')</td>'+
     '<td>'+tStock+'</td><td></td><td>'+fmt(tValor)+'</td><td colspan="2"></td></tr>' : '';
   var rs = el('inv-resumen');
   if (q || cat) {
@@ -1708,13 +1711,13 @@ function renderInventario() {
       '</strong> &nbsp;|&nbsp; 💰 Valor inventario: <strong>'+fmt(tValor)+'</strong>';
   } else { rs.style.display = 'none'; }
 
-  if (!keys.length){ el('inv-body').innerHTML='<tr><td colspan="8" style="text-align:center;color:var(--muted)">Sin productos</td></tr>'; return; }
+  if (!keys.length){ el('inv-body').innerHTML='<tr><td colspan="9" style="text-align:center;color:var(--muted)">Sin productos</td></tr>'; return; }
   var h=''; keys.forEach(function(sku){
     var d=inv[sku], estado, cls='';
     if (!d.stock)      { estado='<span class="badge badge-red">Sin stock</span>'; cls='low-stock'; }
     else if(d.stock<=2){ estado='<span class="badge badge-yellow">Stock bajo</span>'; cls='low-stock'; }
     else               { estado='<span class="badge badge-green">Disponible</span>'; }
-    h+='<tr class="'+cls+'"><td><strong>'+sku+'</strong></td><td>'+d.nombre+'</td><td>'+(d.categoria||'-')+'</td>';
+    h+='<tr class="'+cls+'"><td><strong>'+sku+'</strong></td><td>'+d.nombre+'</td><td>'+((d.proveedores&&d.proveedores.length)?_esc(d.proveedores.join(', ')):'-')+'</td><td>'+(d.categoria||'-')+'</td>';
     h+='<td><strong>'+d.stock+'</strong></td><td>'+fmt(d.precioCompra)+'</td>';
     h+='<td>'+fmt(d.stock*d.precioCompra)+'</td><td>'+(d.precioVenta?fmt(d.precioVenta):'-')+'</td>';
     h+='<td>'+estado+'</td></tr>';
