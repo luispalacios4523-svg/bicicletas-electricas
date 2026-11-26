@@ -2523,6 +2523,14 @@ function ev_pagoMetodo(i,v){ evPagos[i].metodo=v; }
 function ev_pagoValor(i,v) { evPagos[i].valor=parseFloat(v)||0; ev_actualizarResumen(); if(val('ev-tipo')==='Crédito') ev_calcSaldo(); }
 function ev_eliminarPago(i){ evPagos.splice(i,1); ev_renderPagos(); }
 
+// Los avisos de este editor salen arriba y el boton "Guardar cambios" esta
+// abajo: sin llevar la vista al aviso, parecia que el boton no hacia nada.
+function evVerAviso() {
+  var box = el('edit-venta-alert');
+  if (box && box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function evError(msg) { showAlert('edit-venta-alert', msg, 'error'); evVerAviso(); }
+
 function guardarEdicionVenta() {
   var nombre = val('ev-nombre').trim();
   var sku    = val('ev-sku').toUpperCase().trim();
@@ -2530,8 +2538,8 @@ function guardarEdicionVenta() {
   var cant   = parseInt(val('ev-cantidad'));
   var total  = parseFloat(val('ev-total'));
 
-  if (!nombre||!sku||!fecha||!cant||!total) { showAlert('edit-venta-alert','⚠ Complete los campos obligatorios (*)','error'); return; }
-  if (evPagos.length===0) { showAlert('edit-venta-alert','⚠ Agrega al menos un pago','error'); return; }
+  if (!nombre||!sku||!fecha||!cant||!total) { evError('⚠ No se guardó: complete los campos obligatorios (*).'); return; }
+  if (evPagos.length===0) { evError('⚠ No se guardó: agregue al menos un pago.'); return; }
 
   var inv = getInventario();
   // Calcular stock disponible para la nueva combinación SKU/cantidad
@@ -2541,10 +2549,14 @@ function guardarEdicionVenta() {
     stockBase = (inv[sku] ? inv[sku].stock : 0) + evCantOriginal;
   } else {
     // producto distinto: verificar nuevo SKU existe
-    if (!inv[sku]) { showAlert('edit-venta-alert','⚠ SKU "'+sku+'" no encontrado en inventario','error'); return; }
+    if (!inv[sku]) { evError('⚠ No se guardó ningún cambio (tampoco los seriales): el código "'+sku+'" no existe en el inventario. Revise el SKU.'); return; }
     stockBase = inv[sku].stock;
   }
-  if (stockBase < cant) { showAlert('edit-venta-alert','⚠ Stock insuficiente. Disponible: '+stockBase,'error'); return; }
+  if (stockBase < cant) {
+    evError('⚠ No se guardó ningún cambio (tampoco los seriales): no hay unidades de ' + (inv[sku] ? inv[sku].nombre : sku) +
+            ' en inventario (disponible: ' + stockBase + '). Para cambiar la venta a ese modelo debe haber stock de él.');
+    return;
+  }
 
   var tipo   = val('ev-tipo');
   var pagado = evPagos.reduce(function(s,p){ return s+(parseFloat(p.valor)||0); },0);
@@ -2566,7 +2578,7 @@ function guardarEdicionVenta() {
   // Actualizar venta
   var ventas = DB.get(KEYS.ventas);
   var idx = -1; ventas.forEach(function(x,i){ if(x.id===editVentaId) idx=i; });
-  if (idx===-1) return;
+  if (idx===-1) { evError('⚠ No se guardó: no se encontró esta venta. Cierre el editor, recargue la página e intente de nuevo.'); return; }
 
   var vOld = ventas[idx];
   var ventaEditada = {
@@ -2622,7 +2634,7 @@ function guardarEdicionVenta() {
       renderVentas(); renderInventario(); renderInvStats();
       alert('✅ Venta actualizada y confirmada por el servidor.');
     })
-    .catch(function(e){ errorGuardado('edit-venta-alert', e); });
+    .catch(function(e){ errorGuardado('edit-venta-alert', e); evVerAviso(); });
 }
 
 // ================================================================
