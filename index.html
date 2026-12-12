@@ -273,10 +273,11 @@
       <div class="form-group"><label>Marca</label><input type="text" id="p-marca" placeholder="Marca del vehículo"></div>
       <div class="form-group"><label>Potencia</label><input type="text" id="p-potencia" placeholder="Ej: 500W, 1000W"></div>
       <div class="form-group"><label>Categoría</label>
-        <select id="p-categoria">
+        <select id="p-categoria" onchange="catNuevaSiPide(this)">
           <option>Bicicleta Eléctrica</option><option>Moto Eléctrica</option>
           <option>Cargador</option><option>Espejo</option>
           <option>Accesorio</option><option>Repuesto</option><option>Otro</option>
+          <option value="__nueva__">➕ Nueva categoría…</option>
         </select>
       </div>
       <div class="form-group"><label>Cantidad *</label><input type="number" id="p-cantidad" min="1" value="1" oninput="calcTotalProd()"></div>
@@ -841,7 +842,7 @@
       <div class="form-group"><label>Nombre del Producto *</label><input type="text" id="ep-nombre"></div>
       <div class="form-group"><label>Marca</label><input type="text" id="ep-marca"></div>
       <div class="form-group"><label>Potencia</label><input type="text" id="ep-potencia" placeholder="Ej: 500W, 1000W"></div>
-      <div class="form-group"><label>Categoría</label><select id="ep-categoria"></select></div>
+      <div class="form-group"><label>Categoría</label><select id="ep-categoria" onchange="catNuevaSiPide(this)"></select></div>
       <div class="form-group"><label>Cantidad *</label><input type="number" id="ep-cantidad" min="1" oninput="epCalc()"></div>
       <div class="form-group"><label>Valor Unitario ($) *</label><input type="number" id="ep-valor" min="0" oninput="epCalc()"></div>
       <div class="form-group"><label>Total ($)</label><input type="number" id="ep-total" readonly class="info-field"></div>
@@ -1090,7 +1091,7 @@ function showPage(page, tab) {
   if (page==='cartera')    { renderCartera(); renderCarteraStats(); }
   if (page==='gastos')     { renderGastos(); }
   if (page==='reportes')   { renderReportes(); renderIdentidad(); }
-  if (page==='productos')  { renderHistorial(); }
+  if (page==='productos')  { renderHistorial(); poblarCategorias('p-categoria', val('p-categoria')); }
   if (page==='bitacora')   { cargarBitacora(); }
 }
 
@@ -1464,6 +1465,36 @@ function confirmarAdmin() {
 var _epOriginal = null;
 var _epCategorias = ['Bicicleta Eléctrica','Moto Eléctrica','Cargador','Espejo','Accesorio','Repuesto','Otro'];
 
+// Categorias: las fijas + las que ya se usaron en entradas, y al final la
+// opcion "Nueva categoria" para escribir una que no exista.
+function poblarCategorias(selId, actual) {
+  var cats = _epCategorias.slice();
+  DB.get(KEYS.productos).forEach(function(p){
+    var c = (p.categoria||'').trim();
+    var ya = cats.some(function(x){ return _normCat(x) === _normCat(c); });
+    if (c && !ya) cats.push(c);
+  });
+  if (actual && actual !== '__nueva__' && cats.indexOf(actual) < 0) cats.push(actual);
+  var s = el(selId);
+  s.innerHTML = cats.map(function(c){ return '<option>'+_esc(c)+'</option>'; }).join('') +
+    '<option value="__nueva__">➕ Nueva categoría…</option>';
+  s.value = (actual && actual !== '__nueva__') ? actual : cats[0];
+  s._prev = s.value;
+}
+function catNuevaSiPide(s) {
+  if (s.value !== '__nueva__') { s._prev = s.value; return; }
+  var n = (prompt('Nombre de la nueva categoría:') || '').trim();
+  if (!n) { s.value = s._prev || _epCategorias[0]; return; }
+  var existe = false;
+  for (var i=0;i<s.options.length;i++) if (s.options[i].value.toLowerCase() === n.toLowerCase()) { s.value = s.options[i].value; existe = true; }
+  if (!existe) {
+    var o = document.createElement('option'); o.textContent = n;
+    s.insertBefore(o, s.options[s.options.length-1]);
+    s.value = n;
+  }
+  s._prev = s.value;
+}
+
 function abrirEditorProducto(id) {
   if (!adminActivo()) return;
   var p = null; DB.get(KEYS.productos).forEach(function(x){ if (String(x.id) === String(id)) p = x; });
@@ -1474,10 +1505,7 @@ function abrirEditorProducto(id) {
   setVal('ep-sku', p.sku||''); setVal('ep-nombre', p.nombre||'');
   setVal('ep-marca', p.marca||''); setVal('ep-potencia', p.potencia||'');
   // Si la entrada trae una categoria escrita distinto, se conserva como opcion.
-  var cats = _epCategorias.slice();
-  if (p.categoria && cats.indexOf(p.categoria) < 0) cats.unshift(p.categoria);
-  el('ep-categoria').innerHTML = cats.map(function(c){ return '<option>'+_esc(c)+'</option>'; }).join('');
-  el('ep-categoria').value = p.categoria || cats[0];
+  poblarCategorias('ep-categoria', p.categoria || _epCategorias[0]);
   setVal('ep-cantidad', p.cantidad); setVal('ep-valor', p.valor); setVal('ep-pventa', p.pventa||0);
   epCalc();
   el('ep-alert').innerHTML = '';
