@@ -407,7 +407,12 @@
         <label>Saldo Pendiente ($)</label>
         <input type="number" id="v-saldo" readonly class="info-field">
       </div>
+      <div class="form-group"><label>N° de cuotas del saldo</label><input type="number" id="v-ncuotas" min="1" max="60" placeholder="Ej: 4 (vacío = sin plan)" oninput="planCalc('v',true)"></div>
+      <div class="form-group"><label>Cada cuánto</label><select id="v-periodo" onchange="planCalc('v')"><option value="mensual">Mensual</option><option value="quincenal">Quincenal</option><option value="semanal">Semanal</option></select></div>
+      <div class="form-group"><label>Fecha de la 1ª cuota</label><input type="date" id="v-primera" onchange="planCalc('v')"></div>
+      <div class="form-group"><label>Valor de cada cuota ($)</label><input type="number" id="v-vcuota" oninput="planCalc('v')"></div>
     </div>
+    <div id="v-plan-info" style="font-size:13px;margin-top:6px"></div>
 
     <div class="btn-row">
       <button class="btn btn-primary" id="btn-guardar-venta" onclick="guardarVenta()">💾 Registrar Venta</button>
@@ -983,6 +988,13 @@
     </div>
     <div id="ev-saldo-group" style="display:none;margin-top:10px">
       <div class="form-group"><label>Saldo Pendiente ($)</label><input type="number" id="ev-saldo" readonly class="info-field"></div>
+      <div class="form-grid" style="margin-top:8px">
+        <div class="form-group"><label>N° de cuotas del saldo</label><input type="number" id="ev-ncuotas" min="1" max="60" placeholder="Ej: 4 (vacío = sin plan)" oninput="planCalc('ev',true)"></div>
+        <div class="form-group"><label>Cada cuánto</label><select id="ev-periodo" onchange="planCalc('ev')"><option value="mensual">Mensual</option><option value="quincenal">Quincenal</option><option value="semanal">Semanal</option></select></div>
+        <div class="form-group"><label>Fecha de la 1ª cuota</label><input type="date" id="ev-primera" onchange="planCalc('ev')"></div>
+        <div class="form-group"><label>Valor de cada cuota ($)</label><input type="number" id="ev-vcuota" oninput="planCalc('ev')"></div>
+      </div>
+      <div id="ev-plan-info" style="font-size:13px;margin-top:6px"></div>
     </div>
 
     <div class="btn-row" style="margin-top:18px">
@@ -1878,6 +1890,46 @@ function calcSaldoCredito() {
   var total    = parseFloat(val('v-total'))||0;
   var totalPag = pagosVenta.reduce(function(s,p){ return s+(parseFloat(p.valor)||0); },0);
   setVal('v-saldo', Math.max(0, total - totalPag).toFixed(0));
+  _try(function(){ planCalc('v'); });
+}
+
+// ---- Plan de cuotas del saldo (venta a credito) ----
+// px = 'v' (nueva venta) o 'ev' (editar venta). auto = recalcular el valor de la cuota.
+function planCalc(px, auto) {
+  var info = el(px+'-plan-info'); if (!info) return;
+  var saldo = parseFloat(val(px+'-saldo')) || 0, n = parseInt(val(px+'-ncuotas'), 10);
+  if (!n) { info.innerHTML = ''; return; }
+  if (!val(px+'-primera')) {
+    var f = val(px+'-fecha') || _hoyLocal();
+    setVal(px+'-primera', _addPeriodo(f, val(px+'-periodo') || 'mensual', 1));
+  }
+  if (auto || !val(px+'-vcuota')) setVal(px+'-vcuota', _cuotaSugerida(saldo, n));
+  var r = planLeer(px, saldo);
+  if (typeof r === 'string') { info.innerHTML = '<span style="color:var(--danger);font-weight:600">⚠ '+_esc(r)+'</span>'; return; }
+  info.innerHTML = '📅 <strong>Plan:</strong> ' + planCuotas(r).map(function(q){
+    return q.n+'ª '+_fechaCorta(q.fecha)+': '+fmt(q.valor);
+  }).join(' &nbsp;·&nbsp; ');
+}
+// Devuelve el plan, null si no hay cuotas, o un texto con el error.
+function planLeer(px, saldo) {
+  var n = parseInt(val(px+'-ncuotas'), 10);
+  if (!n) return null;
+  if (!(saldo > 0)) return 'No hay saldo pendiente para dividir en cuotas.';
+  if (n < 1 || n > 60) return 'El número de cuotas debe estar entre 1 y 60.';
+  var vc = parseFloat(val(px+'-vcuota')) || 0, prim = val(px+'-primera');
+  if (!prim) return 'Falta la fecha de la primera cuota.';
+  if (n > 1) {
+    if (!(vc > 0)) return 'Escriba el valor de cada cuota.';
+    if (vc * (n - 1) >= saldo) return 'Con '+n+' cuotas de '+fmt(vc)+' no queda saldo para la última: la cuota es muy alta.';
+    if (vc * n < saldo) return 'Con '+n+' cuotas de '+fmt(vc)+' no alcanza a pagar '+fmt(saldo)+': la cuota es muy baja.';
+  } else vc = saldo;
+  return { cuotas:n, periodicidad: val(px+'-periodo') || 'mensual', primeraCuota: prim, valorCuota: vc, valorFinanciado: saldo };
+}
+function planLlenar(px, p) {
+  setVal(px+'-ncuotas', p ? p.cuotas : '');
+  el(px+'-periodo').value = p ? (p.periodicidad || 'mensual') : 'mensual';
+  setVal(px+'-primera', p ? p.primeraCuota : '');
+  setVal(px+'-vcuota', p ? p.valorCuota : '');
 }
 
 function agregarFilaPago() {
@@ -1941,6 +1993,10 @@ function guardarVenta() {
     showAlert('venta-alert','ℹ️ La venta tenía saldo pendiente de '+fmt(saldo)+', se guardó automáticamente como <strong>Crédito</strong>.','success');
   }
 
+  // Plan de cuotas del saldo (opcional)
+  var plan = (tipo === 'Crédito') ? planLeer('v', saldo) : null;
+  if (typeof plan === 'string') { showAlert('venta-alert','⚠ Cuotas: '+plan,'error'); el('venta-alert').scrollIntoView({behavior:'smooth',block:'center'}); return; }
+
   var venta = {
     id: Date.now(), fecha: fecha, nombre: nombre,
     cedula: val('v-cedula').trim(),
@@ -1959,7 +2015,7 @@ function guardarVenta() {
     ivaVal: parseFloat(val('v-iva-val'))||0,
     total: total, tipo: tipo,
     pagos: pagosVenta.slice(),
-    abono: totalPag, saldo: saldo,
+    abono: totalPag, saldo: saldo, plan: plan,
     factura: val('v-factura'), obs: val('v-obs'),
     abonos: [],
     // Costo CONGELADO al momento de la venta. Aunque despues cambie el precio
@@ -1994,6 +2050,7 @@ function limpiarVenta() {
   setVal('v-fecha',today());
   el('v-iva-pct').value = '0'; el('v-tipo').value = 'Contado';
   el('saldo-group').style.display = 'none';
+  planLlenar('v', null); setVal('v-plan-info',''); if (el('v-plan-info')) el('v-plan-info').innerHTML = '';
   el('lbl-pagos-tipo').textContent = '(Contado)';
   pagosVenta = []; renderFilasPago();
 }
@@ -2479,6 +2536,7 @@ function abrirEditorVenta(id) {
 
   // Copiar pagos
   evPagos = (v.pagos && v.pagos.length) ? JSON.parse(JSON.stringify(v.pagos)) : [];
+  planLlenar('ev', v.plan || null);
 
   el('edit-venta-alert').innerHTML = '';
   ev_calcular();
@@ -2593,6 +2651,7 @@ function ev_calcSaldo() {
   var total  = parseFloat(val('ev-total'))||0;
   var pagado = evPagos.reduce(function(s,p){ return s+(parseFloat(p.valor)||0); },0);
   setVal('ev-saldo', Math.max(0, total-pagado).toFixed(0));
+  _try(function(){ planCalc('ev'); });
 }
 
 function ev_toggleCredito() {
@@ -2680,6 +2739,10 @@ function guardarEdicionVenta() {
     if (!confirm('El total pagado ('+fmt(pagado)+') no coincide con el total ('+fmt(total)+'). ¿Continuar?')) return;
   }
 
+  // Plan de cuotas del saldo (opcional)
+  var plan = (tipo === 'Crédito') ? planLeer('ev', saldo) : null;
+  if (typeof plan === 'string') { evError('⚠ No se guardó ningún cambio. Cuotas: ' + plan); return; }
+
   // Ajustes de inventario a aplicar de forma atomica en el servidor
   var ajustesInv = [];
   if (sinMoverInventario) {
@@ -2724,6 +2787,7 @@ function guardarEdicionVenta() {
     pagos:     JSON.parse(JSON.stringify(evPagos)),
     abono:     pagado,
     saldo:     saldo,
+    plan:      plan,
     factura:   val('ev-factura'),
     obs:       val('ev-obs'),
     abonos:    vOld.abonos || [],  // conservar abonos posteriores
@@ -2998,7 +3062,8 @@ function listaCobros() {
     var saldo = Math.round((v.total||0) - _abonadoVenta(v));
     if (saldo <= 1) return;
     var r = { venta:v, saldo:saldo, vencido:saldo, conPlan:false, detalle:'Sin plan de cuotas: se cobra el saldo', proxima:null, cuotasVenc:0 };
-    var c = v.contrato;
+    // El contrato manda; si no hay, el plan de cuotas escrito en la venta.
+    var c = (v.contrato && v.contrato.cuotas) ? v.contrato : v.plan;
     if (c && c.cuotas && c.primeraCuota && c.valorFinanciado) {
       var plan = planCuotas(c);
       var pagadoPlan = Math.max(0, _abonadoVenta(v) - ((v.total||0) - c.valorFinanciado));
