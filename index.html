@@ -2950,7 +2950,8 @@ function pedirFecha(texto, def, cb) {
 function marcarReembolso(id) {
   var r = listaReembolsos().filter(function(x){ return x.id === id; })[0];
   if (!r) return;
-  pedirFecha('¿En qué fecha le pagó '+r.entidad+' los '+fmt(r.valor)+' de '+(r.venta.nombre||'')+'?', _hoyLocal(), function(fecha){
+  pedirFecha('¿En qué fecha le pagó '+r.entidad+' los '+fmt(r.valor)+' de '+(r.venta.nombre||'')+'?\n' +
+             '(Debía pagar el '+_fechaCorta(r.vence)+')', r.vence, function(fecha){
   itemAdd(KEY_REEMB, { id:id, ventaId:r.venta.id, entidad:r.entidad, valor:r.valor, fecha:fecha })
     .then(function(){ return recargarCache(); })
     .then(function(){ renderReembolsos(); showAlert('reemb-alert','✅ Marcado como recibido.'); })
