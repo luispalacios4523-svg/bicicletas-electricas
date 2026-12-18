@@ -234,6 +234,7 @@
 </div>
 
 <!-- ===== INVENTARIO ===== -->
+<div id="reemb-aviso" style="display:none;margin:10px 16px;padding:12px 16px;border-radius:8px;background:#fff3cd;border:2px solid #e0a800;color:#5c4400;font-weight:600;cursor:pointer" onclick="showPage('cartera',document.querySelectorAll('.tab')[3]);setTimeout(function(){var c=el('reemb-card');if(c)c.scrollIntoView({behavior:'smooth'});},100)"></div>
 <div id="page-inventario" class="page active">
   <div class="stats-grid" id="inv-stats"></div>
   <div class="card" id="inv-categorias-card" style="margin-bottom:16px">
@@ -427,6 +428,9 @@
       <select id="ventas-canal-filter">
         <option value="">Todos los canales</option>
       </select>
+      <select id="ventas-pago-filter" title="Filtrar por forma de pago" onchange="renderVentas()">
+        <option value="">Todas las formas de pago</option>
+      </select>
       <select id="ventas-cat-filter" title="Filtrar por categoría" onchange="renderVentas()">
         <option value="">Todas las categorías</option>
       </select>
@@ -463,6 +467,28 @@
 <!-- ===== CARTERA ===== -->
 <div id="page-cartera" class="page">
   <div class="stats-grid" id="cartera-stats"></div>
+  <div class="card" id="reemb-card" style="border-left:5px solid #e0a800">
+    <h2>🏦 Por cobrar a Sistecredito y Addi</h2>
+    <p style="font-size:12px;color:var(--muted);margin-bottom:8px">
+      Addi paga a los <strong>30 días</strong> de la venta; Sistecredito a los <strong>2 meses y medio</strong>.
+      Cuando le llegue el dinero, pulse <strong>✅ Recibido</strong>.
+    </p>
+    <div id="reemb-stats" style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:10px"></div>
+    <div class="search-bar">
+      <select id="reemb-filtro" onchange="renderReembolsos()">
+        <option value="pend">Pendientes por cobrar</option>
+        <option value="venc">Solo vencidos</option>
+        <option value="rec">Ya recibidos</option>
+        <option value="">Todos</option>
+      </select>
+      <button class="btn btn-sm" onclick="marcarReembolsosAntiguos()">✅ Marcar recibidos todos los que vencían antes de una fecha…</button>
+    </div>
+    <div id="reemb-alert"></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Fecha venta/abono</th><th>Cliente</th><th>Entidad</th><th>Valor</th><th>Debe pagar el</th><th>Estado</th><th></th></tr></thead>
+      <tbody id="reemb-body"></tbody>
+    </table></div>
+  </div>
   <div class="card">
     <h2>💳 Estado de Cuenta — Clientes a Crédito</h2>
     <div class="search-bar"><input type="text" id="cartera-search" placeholder="Buscar cliente..." oninput="renderCartera()"></div>
@@ -1022,6 +1048,7 @@ function refrescarVistas() {
   _try(renderInventario); _try(renderInvStats);
   _try(renderVentas);     _try(renderVentasStats);
   _try(renderCartera);    _try(renderCarteraStats);
+  _try(renderReembolsos);
   _try(renderGastos);     _try(renderHistorial);
   _try(renderReportes);   // arrastra Caja y Extracto de efectivo
 }
@@ -1088,7 +1115,7 @@ function showPage(page, tab) {
   tab.classList.add('active');
   if (page==='inventario') { renderInventario(); renderInvStats(); }
   if (page==='ventas')     { renderVentas(); renderVentasStats(); }
-  if (page==='cartera')    { renderCartera(); renderCarteraStats(); }
+  if (page==='cartera')    { renderCartera(); renderCarteraStats(); _try(renderReembolsos); }
   if (page==='gastos')     { renderGastos(); }
   if (page==='reportes')   { renderReportes(); renderIdentidad(); }
   if (page==='productos')  { renderHistorial(); poblarCategorias('p-categoria', val('p-categoria')); }
@@ -2031,6 +2058,7 @@ function limpiarFiltrosVentas() {
   setVal('ventas-search',''); setVal('ventas-fecha-desde',''); setVal('ventas-fecha-hasta','');
   setVal('ventas-mes','');
   el('ventas-filter').value=''; el('ventas-canal-filter').value=''; el('ventas-cat-filter').value='';
+  el('ventas-pago-filter').value='';
   el('ventas-resumen').style.display='none';
   renderVentas();
 }
@@ -2074,6 +2102,19 @@ function rangoRapido(cual) {
   renderVentas();
 }
 
+function _normPago(m) {
+  return (m||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ');
+}
+// Formas de pago de una venta (normalizadas): pagos iniciales, forma antigua y abonos.
+function formasPagoVenta(v) {
+  var r = [];
+  function add(m){ m = _normPago(m); if (m && r.indexOf(m) < 0) r.push(m); }
+  (v.pagos||[]).forEach(function(p){ add(p.metodo); });
+  add(v.formapago);
+  (v.abonos||[]).forEach(function(a){ add(a.forma); });
+  return r;
+}
+
 function renderVentas() {
   // Llenar filtro de canales
   var canales = getLista(KEYS.canales, DEF_CANALES);
@@ -2093,6 +2134,16 @@ function renderVentas() {
     kf.innerHTML += '<option value="'+_esc(c.key)+'">'+_esc(c.label)+'</option>';
   });
   if (prevCat) kf.value = prevCat;
+
+  // Filtro de forma de pago: las configuradas + las que aparecen en ventas y abonos
+  var pf = el('ventas-pago-filter'), prevPago = pf.value, metodosV = getLista(KEYS.metodos, DEF_METODOS).slice();
+  ventas.forEach(function(v){ formasPagoVenta(v).forEach(function(m){
+    if (!metodosV.some(function(x){ return _normPago(x) === m; })) metodosV.push(m.charAt(0).toUpperCase()+m.slice(1));
+  }); });
+  pf.innerHTML = '<option value="">Todas las formas de pago</option>' +
+    metodosV.map(function(m){ return '<option value="'+_esc(_normPago(m))+'">'+_esc(m)+'</option>'; }).join('');
+  if (prevPago) pf.value = prevPago;
+  var pago = pf.value || '';
 
   var q      = val('ventas-search').toLowerCase();
   var f      = val('ventas-filter');
@@ -2116,14 +2167,15 @@ function renderVentas() {
     var matchC = !canal || (v.canal||'') === canal;
     var matchD = !desde || v.fecha >= desde;
     var matchH = !hasta || v.fecha <= hasta;
-    return matchQ && matchF && matchC && matchD && matchH;
+    var matchP = !pago  || formasPagoVenta(v).indexOf(pago) > -1;
+    return matchQ && matchF && matchC && matchD && matchH && matchP;
   }).reverse();
 
   var list = cat ? base.filter(function(v){ return categoriaVenta(v).key === cat; }) : base;
   renderSubtotalesCategoria(base, cat);
 
   // Resumen de resultados
-  if (q || f || canal || desde || hasta || cat) {
+  if (q || f || canal || desde || hasta || cat || pago) {
     var totalFiltrado = list.reduce(function(s,v){ return s+v.total; },0);
     el('ventas-resumen').style.display = '';
     var utilFiltrada = 0, costoFiltrado = 0;
@@ -2320,6 +2372,8 @@ function renderTotalesVentas(list) {
   if (tf) extras.push(tf);
   if (cf) extras.push('canal '+cf);
   if (kcat) extras.push('categoría '+(_catLabels[kcat] || kcat));
+  var kps = el('ventas-pago-filter');
+  if (kps && kps.value) extras.push('pago '+kps.options[kps.selectedIndex].text);
 
   el('ventas-totales-titulo').textContent =
     '💰 Ganancias — ' + periodo + (extras.length ? ' · ' + extras.join(' · ') : '') + ' · ' + nV + ' ventas';
@@ -2751,6 +2805,136 @@ function renderCarteraStats() {
     '<div class="stat-card accent"><div class="stat-label">Abonado (créditos)</div><div class="stat-value">'+fmt(abonado)+'</div></div>'+
     '<div class="stat-card danger"><div class="stat-label">Saldo Pendiente</div><div class="stat-value">'+fmt(pend)+'</div></div>'+
     '<div class="stat-card" style="border-left-color:#f39c12"><div class="stat-label">💰 Total Recibido (todas)</div><div class="stat-value">'+fmt(trTotal)+'</div></div>';
+}
+
+// ================================================================
+// REEMBOLSOS DE SISTECREDITO Y ADDI
+// Cada pago (inicial o abono) hecho con Addi o Sistecredito es dinero que la
+// entidad le debe al almacen. Lo "recibido" se guarda aparte en bec_reembolsos
+// (no se modifican las ventas).
+// ================================================================
+var KEY_REEMB = 'bec_reembolsos';
+
+function _sumarDias(f, d) { var x = new Date(f+'T12:00:00'); x.setDate(x.getDate()+d); return x; }
+function _venceReemb(fecha, entidad) {
+  var x = new Date(fecha+'T12:00:00');
+  if (entidad === 'Addi') x.setDate(x.getDate()+30);
+  else { x.setMonth(x.getMonth()+2); x.setDate(x.getDate()+15); }
+  return x.getFullYear()+'-'+('0'+(x.getMonth()+1)).slice(-2)+'-'+('0'+x.getDate()).slice(-2);
+}
+function _hoyLocal() { var x=new Date(); return x.getFullYear()+'-'+('0'+(x.getMonth()+1)).slice(-2)+'-'+('0'+x.getDate()).slice(-2); }
+
+function listaReembolsos() {
+  var recibidos = {};
+  DB.get(KEY_REEMB).forEach(function(r){ recibidos[r.id] = r; });
+  var out = [], hoy = _hoyLocal();
+  DB.get(KEYS.ventas).forEach(function(v){
+    function mirar(metodo, valor, fecha, tag) {
+      var n = _normPago(metodo), ent = n === 'addi' ? 'Addi' : (n === 'sistecredito' ? 'Sistecredito' : '');
+      valor = parseFloat(valor)||0;
+      if (!ent || valor <= 0 || !fecha) return;
+      var id = v.id+'|'+tag+'|'+valor, vence = _venceReemb(fecha, ent);
+      var dias = Math.round((new Date(vence+'T12:00:00') - new Date(hoy+'T12:00:00'))/86400000);
+      out.push({ id:id, venta:v, entidad:ent, valor:valor, fecha:fecha, vence:vence, dias:dias, recibido:recibidos[id]||null });
+    }
+    (v.pagos||[]).forEach(function(p,i){ mirar(p.metodo, p.valor, v.fecha, 'p'+i); });
+    if (!(v.pagos||[]).length && v.formapago) mirar(v.formapago, v.abono||v.total, v.fecha, 'f');
+    (v.abonos||[]).forEach(function(a,i){ mirar(a.forma, a.valor, a.fecha||v.fecha, 'a'+i); });
+  });
+  return out.sort(function(a,b){ return a.vence < b.vence ? -1 : a.vence > b.vence ? 1 : 0; });
+}
+
+function renderReembolsos() {
+  var todos = listaReembolsos();
+  // Aviso arriba de la app: vencidos o que vencen en los proximos 3 dias
+  var urg = todos.filter(function(r){ return !r.recibido && r.dias <= 3; });
+  var av = el('reemb-aviso');
+  if (av) {
+    if (urg.length) {
+      var venc = urg.filter(function(r){ return r.dias < 0; }), hoyN = urg.filter(function(r){ return r.dias >= 0; });
+      var tot = urg.reduce(function(s,r){ return s+r.valor; },0);
+      av.innerHTML = '🔔 RECORDATORIO: ' +
+        (venc.length ? venc.length+' pago(s) de Sistecredito/Addi YA VENCIDOS' : '') +
+        (venc.length && hoyN.length ? ' y ' : '') +
+        (hoyN.length ? hoyN.length+' que vencen en los próximos 3 días' : '') +
+        ' — total '+fmt(tot)+'. Toque aquí para verlos.';
+      av.style.display = '';
+    } else av.style.display = 'none';
+  }
+  if (!el('reemb-body')) return;
+
+  function suma(f){ return todos.filter(f).reduce(function(s,r){ return s+r.valor; },0); }
+  function bloque(t, v, c){ return '<div style="background:#fff;border:1px solid #ddd;border-radius:8px;padding:10px 14px;min-width:160px"><div style="font-size:12px;color:var(--muted)">'+t+'</div><div style="font-size:20px;font-weight:700;color:'+c+'">'+fmt(v)+'</div></div>'; }
+  el('reemb-stats').innerHTML =
+    bloque('Sistecredito me debe', suma(function(r){ return !r.recibido && r.entidad==='Sistecredito'; }), '#c0392b') +
+    bloque('Addi me debe', suma(function(r){ return !r.recibido && r.entidad==='Addi'; }), '#c0392b') +
+    bloque('Vencido sin pagar', suma(function(r){ return !r.recibido && r.dias < 0; }), '#e67e22') +
+    bloque('Ya recibido', suma(function(r){ return !!r.recibido; }), 'var(--success)');
+
+  var f = val('reemb-filtro');
+  var list = todos.filter(function(r){
+    if (f === 'pend') return !r.recibido;
+    if (f === 'venc') return !r.recibido && r.dias < 0;
+    if (f === 'rec')  return !!r.recibido;
+    return true;
+  });
+  if (!list.length) { el('reemb-body').innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted)">Nada que mostrar</td></tr>'; return; }
+  el('reemb-body').innerHTML = list.map(function(r){
+    var estado, btn;
+    if (r.recibido) {
+      estado = '<span class="badge badge-green">Recibido '+_esc(r.recibido.fecha||'')+'</span>';
+      btn = '<button class="btn btn-sm" onclick="deshacerReembolso(\''+_esc(r.id)+'\')">↩ Deshacer</button>';
+    } else {
+      estado = r.dias < 0 ? '<span class="badge badge-red">Vencido hace '+(-r.dias)+' día(s)</span>'
+             : r.dias === 0 ? '<span class="badge badge-red">Vence HOY</span>'
+             : r.dias <= 3 ? '<span class="badge badge-yellow">Vence en '+r.dias+' día(s)</span>'
+             : '<span class="badge">Faltan '+r.dias+' días</span>';
+      btn = '<button class="btn btn-success btn-sm" onclick="marcarReembolso(\''+_esc(r.id)+'\')">✅ Recibido</button>';
+    }
+    return '<tr><td>'+_esc(r.fecha)+'</td><td>'+_esc(r.venta.nombre||'')+'<br><small style="color:var(--muted)">'+_esc(r.venta.producto||'')+'</small></td>'+
+      '<td><strong>'+r.entidad+'</strong></td><td>'+fmt(r.valor)+'</td><td>'+r.vence+'</td><td>'+estado+'</td><td>'+btn+'</td></tr>';
+  }).join('');
+}
+
+function marcarReembolso(id) {
+  var r = listaReembolsos().filter(function(x){ return x.id === id; })[0];
+  if (!r) return;
+  var fecha = prompt('¿En qué fecha le pagó '+r.entidad+' los '+fmt(r.valor)+' de '+(r.venta.nombre||'')+'?\n(año-mes-día)', _hoyLocal());
+  if (fecha === null) return;
+  fecha = (fecha||'').trim() || _hoyLocal();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) { showAlert('reemb-alert','⚠ Fecha inválida. Use el formato 2026-12-18.','error'); return; }
+  itemAdd(KEY_REEMB, { id:id, ventaId:r.venta.id, entidad:r.entidad, valor:r.valor, fecha:fecha })
+    .then(function(){ return recargarCache(); })
+    .then(function(){ renderReembolsos(); showAlert('reemb-alert','✅ Marcado como recibido.'); })
+    .catch(function(e){ errorGuardado('reemb-alert', e); });
+}
+// Para los pagos viejos que ya se cobraron antes de existir esta funcion.
+function marcarReembolsosAntiguos() {
+  var hasta = prompt('Se marcarán como RECIBIDOS todos los pagos pendientes de Addi/Sistecredito\n' +
+                     'cuya fecha de pago sea ANTES de esta fecha (año-mes-día):', _hoyLocal());
+  if (hasta === null) return;
+  hasta = (hasta||'').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(hasta)) { showAlert('reemb-alert','⚠ Fecha inválida. Use el formato 2026-12-18.','error'); return; }
+  var lista = listaReembolsos().filter(function(r){ return !r.recibido && r.vence < hasta; });
+  if (!lista.length) { showAlert('reemb-alert','No hay pagos pendientes que vencieran antes de '+hasta+'.'); return; }
+  var tot = lista.reduce(function(s,r){ return s+r.valor; },0);
+  if (!confirm('Se marcarán '+lista.length+' pagos como recibidos, por un total de '+fmt(tot)+'.\n\n' +
+               'Cada uno queda con su propia fecha de pago como fecha de recibido. Se puede deshacer uno por uno.\n\n¿Continuar?')) return;
+  var p = Promise.resolve();
+  lista.forEach(function(r){
+    p = p.then(function(){ return itemAdd(KEY_REEMB, { id:r.id, ventaId:r.venta.id, entidad:r.entidad, valor:r.valor, fecha:r.vence, masivo:true }); });
+  });
+  p.then(function(){ return recargarCache(); })
+   .then(function(){ renderReembolsos(); showAlert('reemb-alert','✅ '+lista.length+' pagos marcados como recibidos.'); })
+   .catch(function(e){ recargarCache().then(renderReembolsos); errorGuardado('reemb-alert', e); });
+}
+
+function deshacerReembolso(id) {
+  if (!confirm('¿Volver a marcar este pago como pendiente por cobrar?')) return;
+  itemDelete(KEY_REEMB, id)
+    .then(function(){ return recargarCache(); })
+    .then(function(){ renderReembolsos(); })
+    .catch(function(e){ errorGuardado('reemb-alert', e); });
 }
 
 function renderCartera() {
