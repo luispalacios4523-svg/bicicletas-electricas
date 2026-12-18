@@ -234,7 +234,7 @@
 </div>
 
 <!-- ===== INVENTARIO ===== -->
-<div id="reemb-aviso" style="display:none;margin:10px 16px;padding:12px 16px;border-radius:8px;background:#fff3cd;border:2px solid #e0a800;color:#5c4400;font-weight:600;cursor:pointer" onclick="showPage('cartera',document.querySelectorAll('.tab')[3]);setTimeout(function(){var c=el('reemb-card');if(c)c.scrollIntoView({behavior:'smooth'});},100)"></div>
+<div id="reemb-aviso" style="display:none;margin:10px 16px;padding:12px 16px;border-radius:8px;background:#fff3cd;border:2px solid #e0a800;color:#5c4400;font-weight:600;cursor:pointer" onclick="showPage('cartera',document.querySelectorAll('.tab')[3]);setTimeout(function(){var c=el('cobro-card');if(c)c.scrollIntoView({behavior:'smooth'});},100)"></div>
 <div id="page-inventario" class="page active">
   <div class="stats-grid" id="inv-stats"></div>
   <div class="card" id="inv-categorias-card" style="margin-bottom:16px">
@@ -2867,7 +2867,17 @@ function renderReembolsos() {
   // Aviso arriba de la app: vencidos o que vencen en los proximos 3 dias
   var urg = todos.filter(function(r){ return !r.recibido && r.dias <= 3; });
   var av = el('reemb-aviso');
+  var porAvisar = [];
+  try { porAvisar = cobrosPorAvisar(); } catch(e) {}
   if (av) {
+    var txtCobro = porAvisar.length
+      ? '📲 Enviar recordatorio de pago por WhatsApp a ' + porAvisar.length + ' cliente(s): ' +
+        porAvisar.map(function(r){ return String(r.venta.nombre||'').split(' ')[0]; }).join(', ') + '.'
+      : '';
+    if (urg.length || porAvisar.length) {
+      av.innerHTML = (urg.length ? '' : '🔔 RECORDATORIO: ' + txtCobro + ' Toque aquí.');
+      av.style.display = '';
+    }
     if (urg.length) {
       var venc = urg.filter(function(r){ return r.dias < 0; }), hoyN = urg.filter(function(r){ return r.dias >= 0; });
       var tot = urg.reduce(function(s,r){ return s+r.valor; },0);
@@ -2875,9 +2885,9 @@ function renderReembolsos() {
         (venc.length ? venc.length+' pago(s) de Sistecredito/Addi YA VENCIDOS' : '') +
         (venc.length && hoyN.length ? ' y ' : '') +
         (hoyN.length ? hoyN.length+' que vencen en los próximos 3 días' : '') +
-        ' — total '+fmt(tot)+'. Toque aquí para verlos.';
+        ' — total '+fmt(tot)+'.' + (txtCobro ? '<br>' + txtCobro : '') + ' Toque aquí para verlos.';
       av.style.display = '';
-    } else av.style.display = 'none';
+    } else if (!porAvisar.length) av.style.display = 'none';
   }
   if (!el('reemb-body')) return;
 
@@ -3029,7 +3039,9 @@ function renderCobros() {
     return '<tr><td><strong>'+_esc(v.nombre||'')+'</strong><br><small style="color:var(--muted)">Compra '+_fechaCorta(v.fecha)+'</small></td>'+
       '<td>'+_esc(v.telefono||'-')+'</td><td>'+_esc(v.producto||'')+'</td><td>'+fmt(r.saldo)+'</td>'+
       '<td style="font-weight:700;color:'+(r.vencido>0?'var(--danger)':'var(--success)')+'">'+fmt(r.vencido)+'</td>'+
-      '<td style="font-size:12px">'+_esc(r.detalle)+'</td><td>'+btn+'</td></tr>';
+      '<td style="font-size:12px">'+_esc(r.detalle)+
+        (_ultimoAviso(v.id) ? '<br><span style="color:#128c7e">📲 Último aviso: '+_fechaCorta(_ultimoAviso(v.id))+'</span>' : '')+
+      '</td><td>'+btn+'</td></tr>';
   }).join('');
 }
 
@@ -3039,6 +3051,30 @@ function enviarCobro(id) {
   var tel = _telWhatsapp(r.venta.telefono);
   if (!tel) { alert('Esta venta no tiene un teléfono válido.'); return; }
   window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(mensajeCobro(r)), '_blank');
+  // Se anota el aviso para que el recordatorio no vuelva a salir en 7 dias
+  itemUpdate(KEY_AVISOS, { id: String(id), fecha: _hoyLocal() })
+    .then(function(){ return recargarCache(); })
+    .then(function(){ renderCobros(); renderReembolsos(); })
+    .catch(function(){});
+}
+
+// Clientes a quienes TOCA escribirles hoy: con cuota vencida (o saldo sin plan)
+// o con cuota que vence en 3 dias o menos, y sin aviso en los ultimos 7 dias.
+var KEY_AVISOS = 'bec_avisos_cobro';
+function _ultimoAviso(id) {
+  var a = DB.get(KEY_AVISOS).filter(function(x){ return String(x.id) === String(id); })[0];
+  return a ? a.fecha : '';
+}
+function cobrosPorAvisar() {
+  var hoy = _hoyLocal();
+  return listaCobros().filter(function(r){
+    if (!_telWhatsapp(r.venta.telefono)) return false;
+    var toca = r.vencido > 0 ||
+      (r.proxima && Math.round((new Date(r.proxima.fecha+'T12:00:00') - new Date(hoy+'T12:00:00'))/86400000) <= 3);
+    if (!toca) return false;
+    var u = _ultimoAviso(r.venta.id);
+    return !u || Math.round((new Date(hoy+'T12:00:00') - new Date(u+'T12:00:00'))/86400000) >= 7;
+  });
 }
 
 function renderCartera() {
