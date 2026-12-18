@@ -467,6 +467,24 @@
 <!-- ===== CARTERA ===== -->
 <div id="page-cartera" class="page">
   <div class="stats-grid" id="cartera-stats"></div>
+  <div class="card" id="cobro-card" style="border-left:5px solid #25d366">
+    <h2>📲 Recordatorios de cobro por WhatsApp — clientes del almacén</h2>
+    <p style="font-size:12px;color:var(--muted);margin-bottom:8px">
+      Ventas a crédito con saldo pendiente (no incluye lo que deben Addi o Sistecredito).
+      Si la venta tiene contrato, se calcula la cuota vencida según el plan de pagos.
+      El botón abre WhatsApp con el mensaje escrito: usted lo revisa y pulsa enviar.
+    </p>
+    <div class="search-bar">
+      <select id="cobro-filtro" onchange="renderCobros()">
+        <option value="venc">Con cuota vencida o sin plan de cuotas</option>
+        <option value="">Todos los que deben</option>
+      </select>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Cliente</th><th>Teléfono</th><th>Producto</th><th>Saldo total</th><th>Vencido</th><th>Detalle</th><th></th></tr></thead>
+      <tbody id="cobro-body"></tbody>
+    </table></div>
+  </div>
   <div class="card" id="reemb-card" style="border-left:5px solid #e0a800">
     <h2>🏦 Por cobrar a Sistecredito y Addi</h2>
     <p style="font-size:12px;color:var(--muted);margin-bottom:8px">
@@ -1048,7 +1066,7 @@ function refrescarVistas() {
   _try(renderInventario); _try(renderInvStats);
   _try(renderVentas);     _try(renderVentasStats);
   _try(renderCartera);    _try(renderCarteraStats);
-  _try(renderReembolsos);
+  _try(renderReembolsos); _try(renderCobros);
   _try(renderGastos);     _try(renderHistorial);
   _try(renderReportes);   // arrastra Caja y Extracto de efectivo
 }
@@ -1115,7 +1133,7 @@ function showPage(page, tab) {
   tab.classList.add('active');
   if (page==='inventario') { renderInventario(); renderInvStats(); }
   if (page==='ventas')     { renderVentas(); renderVentasStats(); }
-  if (page==='cartera')    { renderCartera(); renderCarteraStats(); _try(renderReembolsos); }
+  if (page==='cartera')    { renderCartera(); renderCarteraStats(); _try(renderReembolsos); _try(renderCobros); }
   if (page==='gastos')     { renderGastos(); }
   if (page==='reportes')   { renderReportes(); renderIdentidad(); }
   if (page==='productos')  { renderHistorial(); poblarCategorias('p-categoria', val('p-categoria')); }
@@ -2935,6 +2953,92 @@ function deshacerReembolso(id) {
     .then(function(){ return recargarCache(); })
     .then(function(){ renderReembolsos(); })
     .catch(function(e){ errorGuardado('reemb-alert', e); });
+}
+
+// ================================================================
+// RECORDATORIOS DE COBRO POR WHATSAPP (credito del almacen)
+// ================================================================
+function _abonadoVenta(v) { return (v.abono||0) + (v.abonos||[]).reduce(function(s,a){ return s+(parseFloat(a.valor)||0); },0); }
+
+function listaCobros() {
+  var hoy = _hoyLocal(), out = [];
+  DB.get(KEYS.ventas).forEach(function(v){
+    if (v.tipo !== 'Crédito') return;
+    var saldo = Math.round((v.total||0) - _abonadoVenta(v));
+    if (saldo <= 1) return;
+    var r = { venta:v, saldo:saldo, vencido:saldo, conPlan:false, detalle:'Sin plan de cuotas: se cobra el saldo', proxima:null, cuotasVenc:0 };
+    var c = v.contrato;
+    if (c && c.cuotas && c.primeraCuota && c.valorFinanciado) {
+      var plan = planCuotas(c);
+      var pagadoPlan = Math.max(0, _abonadoVenta(v) - ((v.total||0) - c.valorFinanciado));
+      var debido = 0, acum = 0, primeraVencida = null;
+      plan.forEach(function(q){
+        acum += q.valor;
+        if (q.fecha <= hoy) { debido = acum; if (acum > pagadoPlan + 1) { r.cuotasVenc++; if (!primeraVencida) primeraVencida = q; } }
+        else if (!r.proxima && acum > pagadoPlan + 1) r.proxima = q;
+      });
+      r.conPlan = true;
+      r.vencido = Math.max(0, Math.round(debido - pagadoPlan));
+      r.detalle = r.vencido > 0
+        ? r.cuotasVenc+' cuota(s) vencida(s) desde el '+_fechaCorta(primeraVencida.fecha)
+        : (r.proxima ? 'Al día. Próxima cuota '+fmt(r.proxima.valor)+' el '+_fechaCorta(r.proxima.fecha) : 'Al día');
+      r.primeraVencida = primeraVencida;
+    }
+    out.push(r);
+  });
+  return out.sort(function(a,b){ return b.vencido - a.vencido; });
+}
+
+function _telWhatsapp(t) {
+  var d = String(t||'').replace(/\D/g,'');
+  if (d.length === 10) d = '57' + d;
+  return d.length >= 11 ? d : '';
+}
+
+function mensajeCobro(r) {
+  var v = r.venta, emp = '';
+  var e0 = _cache['bec_empresa'];
+  emp = (typeof e0 === 'string' && e0.trim()) ? e0.trim() : 'VIGOR ELECTRIC';
+  var nombre = String(v.nombre||'').trim().split(/\s+/)[0] || '';
+  nombre = nombre.charAt(0).toUpperCase() + nombre.slice(1).toLowerCase();
+  var m = 'Hola ' + nombre + ', le saludamos de ' + emp + '. ';
+  if (r.conPlan && r.vencido > 0) {
+    m += 'Le recordamos que tiene ' + (r.cuotasVenc === 1 ? 'una cuota vencida' : r.cuotasVenc + ' cuotas vencidas') +
+         ' por valor de ' + fmt(r.vencido) + ' (desde el ' + _fechaCorta(r.primeraVencida.fecha) + ') de su ' + (v.producto||'compra') + '. ';
+  } else if (r.conPlan && r.proxima) {
+    m += 'Le recordamos que su próxima cuota de ' + fmt(r.proxima.valor) + ' de su ' + (v.producto||'compra') +
+         ' vence el ' + _fechaCorta(r.proxima.fecha) + '. ';
+  } else {
+    m += 'Le recordamos que tiene un saldo pendiente de ' + fmt(r.saldo) + ' por su ' + (v.producto||'compra') +
+         ' (compra del ' + _fechaCorta(v.fecha) + '). ';
+  }
+  m += 'Saldo total: ' + fmt(r.saldo) + '. Por favor comuníquese con nosotros para ponerse al día. ¡Muchas gracias!';
+  return m;
+}
+
+function renderCobros() {
+  if (!el('cobro-body')) return;
+  var f = val('cobro-filtro');
+  var list = listaCobros().filter(function(r){ return !f || r.vencido > 0; });
+  if (!list.length) { el('cobro-body').innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted)">Nadie con pagos vencidos 🎉</td></tr>'; return; }
+  el('cobro-body').innerHTML = list.map(function(r){
+    var v = r.venta, tel = _telWhatsapp(v.telefono);
+    var btn = tel
+      ? '<button class="btn btn-sm" style="background:#25d366;color:#fff" onclick="enviarCobro(\''+v.id+'\')">📲 WhatsApp</button>'
+      : '<span style="font-size:12px;color:var(--danger)">Sin teléfono: agréguelo en ✏️ Editar venta</span>';
+    return '<tr><td><strong>'+_esc(v.nombre||'')+'</strong><br><small style="color:var(--muted)">Compra '+_fechaCorta(v.fecha)+'</small></td>'+
+      '<td>'+_esc(v.telefono||'-')+'</td><td>'+_esc(v.producto||'')+'</td><td>'+fmt(r.saldo)+'</td>'+
+      '<td style="font-weight:700;color:'+(r.vencido>0?'var(--danger)':'var(--success)')+'">'+fmt(r.vencido)+'</td>'+
+      '<td style="font-size:12px">'+_esc(r.detalle)+'</td><td>'+btn+'</td></tr>';
+  }).join('');
+}
+
+function enviarCobro(id) {
+  var r = listaCobros().filter(function(x){ return String(x.venta.id) === String(id); })[0];
+  if (!r) return;
+  var tel = _telWhatsapp(r.venta.telefono);
+  if (!tel) { alert('Esta venta no tiene un teléfono válido.'); return; }
+  window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(mensajeCobro(r)), '_blank');
 }
 
 function renderCartera() {
