@@ -3022,7 +3022,11 @@ function mensajeCobro(r) {
     m += 'Le recordamos que tiene un saldo pendiente de ' + fmt(r.saldo) + ' por su ' + (v.producto||'compra') +
          ' (compra del ' + _fechaCorta(v.fecha) + '). ';
   }
-  m += 'Saldo total: ' + fmt(r.saldo) + '. Por favor comuníquese con nosotros para ponerse al día. ¡Muchas gracias!';
+  m += 'Saldo total: ' + fmt(r.saldo) + '.\n\n' +
+       'Puede consignar a:\n' +
+       '• Bancolombia ahorros 91202554879 a nombre de Conrado Hernández\n' +
+       '• Nequi 3118852947\n\n' +
+       'Por favor envíe el comprobante al WhatsApp 3116194562. ¡Muchas gracias!';
   return m;
 }
 
@@ -3697,6 +3701,7 @@ window.onload = function() {
     refrescarDropdowns();
     pagosVenta = []; renderFilasPago();
     renderInventario(); renderInvStats();
+    _try(renderReembolsos);   // franja de recordatorios (Addi/Sistecredito y cobros por WhatsApp)
     // Mostrar fecha del último backup
     var ub = localStorage.getItem('ultimo_backup');
     var bi = el('backup-info');
