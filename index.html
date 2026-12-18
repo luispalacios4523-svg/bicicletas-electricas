@@ -2924,25 +2924,45 @@ function renderReembolsos() {
   }).join('');
 }
 
+// Ventana con calendario para elegir una fecha. cb(fecha) solo si acepta.
+function pedirFecha(texto, def, cb) {
+  var fondo = document.createElement('div');
+  fondo.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+  fondo.innerHTML =
+    '<div style="background:#fff;border-radius:12px;padding:22px;max-width:420px;width:100%;box-shadow:0 8px 30px rgba(0,0,0,.3)">' +
+      '<div style="font-weight:600;margin-bottom:12px;white-space:pre-line">' + _esc(texto) + '</div>' +
+      '<input type="date" id="pf-fecha" style="width:100%;font-size:18px;padding:10px;border:2px solid #7a5300;border-radius:8px">' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">' +
+        '<button class="btn btn-sm" id="pf-no">Cancelar</button>' +
+        '<button class="btn btn-success btn-sm" id="pf-si">Aceptar</button>' +
+      '</div></div>';
+  document.body.appendChild(fondo);
+  var inp = fondo.querySelector('#pf-fecha'); inp.value = def || _hoyLocal();
+  try { inp.focus(); if (inp.showPicker) inp.showPicker(); } catch(e) {}
+  function cerrar(){ if (fondo.parentNode) fondo.parentNode.removeChild(fondo); }
+  fondo.querySelector('#pf-no').onclick = cerrar;
+  fondo.querySelector('#pf-si').onclick = function(){
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(inp.value)) { inp.style.borderColor = 'red'; return; }
+    var f = inp.value; cerrar(); cb(f);
+  };
+}
+
 function marcarReembolso(id) {
   var r = listaReembolsos().filter(function(x){ return x.id === id; })[0];
   if (!r) return;
-  var fecha = prompt('¿En qué fecha le pagó '+r.entidad+' los '+fmt(r.valor)+' de '+(r.venta.nombre||'')+'?\n(año-mes-día)', _hoyLocal());
-  if (fecha === null) return;
-  fecha = (fecha||'').trim() || _hoyLocal();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) { showAlert('reemb-alert','⚠ Fecha inválida. Use el formato 2026-12-18.','error'); return; }
+  pedirFecha('¿En qué fecha le pagó '+r.entidad+' los '+fmt(r.valor)+' de '+(r.venta.nombre||'')+'?', _hoyLocal(), function(fecha){
   itemAdd(KEY_REEMB, { id:id, ventaId:r.venta.id, entidad:r.entidad, valor:r.valor, fecha:fecha })
     .then(function(){ return recargarCache(); })
     .then(function(){ renderReembolsos(); showAlert('reemb-alert','✅ Marcado como recibido.'); })
     .catch(function(e){ errorGuardado('reemb-alert', e); });
+  });
 }
 // Para los pagos viejos que ya se cobraron antes de existir esta funcion.
 function marcarReembolsosAntiguos() {
-  var hasta = prompt('Se marcarán como RECIBIDOS todos los pagos pendientes de Addi/Sistecredito\n' +
-                     'cuya fecha de pago sea ANTES de esta fecha (año-mes-día):', _hoyLocal());
-  if (hasta === null) return;
-  hasta = (hasta||'').trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(hasta)) { showAlert('reemb-alert','⚠ Fecha inválida. Use el formato 2026-12-18.','error'); return; }
+  pedirFecha('Se marcarán como RECIBIDOS todos los pagos pendientes de Addi/Sistecredito\n' +
+             'cuya fecha de pago sea ANTES de esta fecha:', _hoyLocal(), _marcarAntiguosHasta);
+}
+function _marcarAntiguosHasta(hasta) {
   var lista = listaReembolsos().filter(function(r){ return !r.recibido && r.vence < hasta; });
   if (!lista.length) { showAlert('reemb-alert','No hay pagos pendientes que vencieran antes de '+hasta+'.'); return; }
   var tot = lista.reduce(function(s,r){ return s+r.valor; },0);
