@@ -436,6 +436,9 @@
       <select id="ventas-pago-filter" title="Filtrar por forma de pago" onchange="renderVentas()">
         <option value="">Todas las formas de pago</option>
       </select>
+      <select id="ventas-prov-filter" title="Filtrar por proveedor" onchange="renderVentas()">
+        <option value="">Todos los proveedores</option>
+      </select>
       <select id="ventas-cat-filter" title="Filtrar por categoría" onchange="renderVentas()">
         <option value="">Todas las categorías</option>
       </select>
@@ -2143,7 +2146,7 @@ function limpiarFiltrosVentas() {
   setVal('ventas-search',''); setVal('ventas-fecha-desde',''); setVal('ventas-fecha-hasta','');
   setVal('ventas-mes','');
   el('ventas-filter').value=''; el('ventas-canal-filter').value=''; el('ventas-cat-filter').value='';
-  el('ventas-pago-filter').value='';
+  el('ventas-pago-filter').value=''; el('ventas-prov-filter').value='';
   el('ventas-resumen').style.display='none';
   renderVentas();
 }
@@ -2230,6 +2233,20 @@ function renderVentas() {
   if (prevPago) pf.value = prevPago;
   var pago = pf.value || '';
 
+  // Filtro por proveedor: se toma de las entradas de productos (por SKU)
+  var provSku = {}, provNombres = {};
+  DB.get(KEYS.productos).forEach(function(p){
+    var pr = String(p.proveedor||'').trim(); if (!pr) return;
+    var k = _normPago(pr), s = String(p.sku||'');
+    if (!provNombres[k]) provNombres[k] = pr;
+    (provSku[s] = provSku[s] || {})[k] = 1;
+  });
+  var vf = el('ventas-prov-filter'), prevProv = vf.value;
+  vf.innerHTML = '<option value="">Todos los proveedores</option>' +
+    Object.keys(provNombres).sort().map(function(k){ return '<option value="'+_esc(k)+'">'+_esc(provNombres[k])+'</option>'; }).join('');
+  if (prevProv) vf.value = prevProv;
+  var prov = vf.value || '';
+
   var q      = val('ventas-search').toLowerCase();
   var f      = val('ventas-filter');
   var canal  = val('ventas-canal-filter');
@@ -2253,7 +2270,8 @@ function renderVentas() {
     var matchD = !desde || v.fecha >= desde;
     var matchH = !hasta || v.fecha <= hasta;
     var matchP = !pago  || formasPagoVenta(v).indexOf(pago) > -1;
-    return matchQ && matchF && matchC && matchD && matchH && matchP;
+    var matchV = !prov  || !!(provSku[String(v.sku||'')] || {})[prov];
+    return matchQ && matchF && matchC && matchD && matchH && matchP && matchV;
   }).reverse();
 
   var list = cat ? base.filter(function(v){ return categoriaVenta(v).key === cat; }) : base;
@@ -2459,6 +2477,8 @@ function renderTotalesVentas(list) {
   if (kcat) extras.push('categoría '+(_catLabels[kcat] || kcat));
   var kps = el('ventas-pago-filter');
   if (kps && kps.value) extras.push('pago '+kps.options[kps.selectedIndex].text);
+  var kpv = el('ventas-prov-filter');
+  if (kpv && kpv.value) extras.push('proveedor '+kpv.options[kpv.selectedIndex].text);
 
   el('ventas-totales-titulo').textContent =
     '💰 Ganancias — ' + periodo + (extras.length ? ' · ' + extras.join(' · ') : '') + ' · ' + nV + ' ventas';
