@@ -2238,6 +2238,9 @@ function renderVentas() {
   DB.get(KEYS.productos).forEach(function(p){
     var pr = String(p.proveedor||'').trim(); if (!pr) return;
     var k = _normPago(pr), s = String(p.sku||'');
+    // Mismo proveedor escrito distinto (confirmado por Luis)
+    var ALIAS_PROV = { 'hebei': 'hebei leshuai' };
+    if (ALIAS_PROV[k]) { k = ALIAS_PROV[k]; pr = 'hebei leshuai'; }
     if (!provNombres[k]) provNombres[k] = pr;
     (provSku[s] = provSku[s] || {})[k] = 1;
   });
