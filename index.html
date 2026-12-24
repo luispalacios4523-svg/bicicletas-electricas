@@ -1404,6 +1404,15 @@ function renderHistorial() {
     }
     h+='</td></tr>';
   });
+  // Fila de totales de lo que se esta mostrando (respeta la busqueda)
+  var tCant=0, tVal=0;
+  list.forEach(function(p){
+    var c=Number(p.cantidad)||0;
+    tCant+=c;
+    tVal+=(p.total!=null && p.total!=='') ? (Number(p.total)||0) : c*(Number(p.valor)||0);
+  });
+  h+='<tr style="background:#eef6ff;font-weight:bold"><td colspan="5">TOTAL '+(q?'de la búsqueda':'general')+' ('+list.length+' entradas)</td>';
+  h+='<td>'+tCant+'</td><td></td><td>'+fmt(tVal)+'</td><td></td></tr>';
   el('hist-body').innerHTML = h;
 }
 
