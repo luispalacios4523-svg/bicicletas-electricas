@@ -1388,7 +1388,8 @@ function limpiarProd() {
 function renderHistorial() {
   var prods = DB.get(KEYS.productos);
   var q = val('hist-search').toLowerCase();
-  var list = prods.filter(function(p){ return !q||p.sku.toLowerCase().indexOf(q)>-1||p.nombre.toLowerCase().indexOf(q)>-1||p.proveedor.toLowerCase().indexOf(q)>-1; }).reverse();
+  // Tolera campos vacios (antes una entrada sin proveedor rompia la busqueda)
+  var list = prods.filter(function(p){ return !q || _coincide(q, [p.sku, p.nombre, p.proveedor, p.factura, p.categoria, p.marca, p.fecha]); }).reverse();
   if (!list.length) { el('hist-body').innerHTML='<tr><td colspan="9" style="text-align:center;color:var(--muted)">Sin registros</td></tr>'; return; }
   var h=''; list.forEach(function(p){
     h+='<tr><td>'+p.fecha+'</td><td>'+p.proveedor+'</td><td>'+(p.factura||'-')+'</td>';
@@ -3270,12 +3271,13 @@ function limpiarGasto() { setVal('g-fecha',today()); setVal('g-concepto',''); se
 
 function renderGastos() {
   var gastos=DB.get(KEYS.gastos), q=val('gastos-search').toLowerCase(), mes=val('gastos-mes');
-  var list=gastos.filter(function(g){ return (!q||g.concepto.toLowerCase().indexOf(q)>-1||g.categoria.toLowerCase().indexOf(q)>-1)&&(!mes||g.fecha.indexOf(mes)===0); }).reverse();
+  // Tolera campos vacios (antes un gasto sin categoria rompia la busqueda)
+  var list=gastos.filter(function(g){ return (!q || _coincide(q, [g.concepto, g.categoria, g.formapago, g.comprobante, String(g.valor||'')])) && (!mes || String(g.fecha||'').indexOf(mes)===0); }).reverse();
   var total=list.reduce(function(s,g){ return s+g.valor; },0);
   if (!list.length){ el('gastos-body').innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--muted)">Sin gastos</td></tr>'; el('gastos-total').textContent=fmt(0); return; }
   var h=''; list.forEach(function(g){
     h+='<tr><td>'+g.fecha+'</td><td>'+g.concepto+'</td>';
-    h+='<td><span class="badge badge-blue">'+g.categoria+'</span></td>';
+    h+='<td><span class="badge badge-blue">'+(g.categoria||'-')+'</span></td>';
     h+='<td>'+(g.formapago||'-')+'</td>';
     h+='<td>'+(g.comprobante||'-')+'</td>';
     h+='<td>'+fmt(g.valor)+'</td>';
